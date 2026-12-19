@@ -1,5 +1,5 @@
 """
-BolsaCheck — interface web (Streamlit).
+BolsaCheck - interface web (Streamlit).
 
 Rodar localmente:   streamlit run app.py
 Rodar na EC2:       streamlit run app.py --server.address 0.0.0.0 --server.port 8501 --server.headless true
@@ -13,18 +13,19 @@ from pathlib import Path
 import streamlit as st
 
 import config
+from agent.executor import executar_agente
 from core.rag import indexar_edital, indexar_pasta, perguntar, perguntar_multi
 from services.analisador_edital import analisar_compatibilidade, resumir_edital
 from services.pdf_saida import gerar_pdf_checklist, gerar_pdf_resumo, nome_pdf
 
-st.set_page_config(page_title="BolsaCheck", page_icon="🎓", layout="wide")
+st.set_page_config(page_title="BolsaCheck", layout="wide")
 
 NAO_INFORMADO = "Não informado no edital"
 STATUS_INFO = {
-    "atende": ("✅ Atende", st.success),
-    "nao_atende": ("❌ Não atende", st.error),
-    "confirmar": ("⚠️ Precisa de confirmação", st.warning),
-    "nao_se_aplica": ("➖ Não se aplica ao seu perfil", st.info),
+    "atende": ("Atende", st.success),
+    "nao_atende": ("Não atende", st.error),
+    "confirmar": ("Precisa de confirmação", st.warning),
+    "nao_se_aplica": ("Não se aplica ao seu perfil", st.info),
 }
 DOCUMENTOS_OPCOES = [
     "Diploma ou comprovante de conclusão da graduação",
@@ -46,7 +47,7 @@ def _checar_senha() -> bool:
         return True
     if st.session_state.get("autenticado"):
         return True
-    st.title("🎓 BolsaCheck")
+    st.title("BolsaCheck")
     digitada = st.text_input("Senha de acesso", type="password")
     if digitada:
         if hmac.compare_digest(digitada, senha):
@@ -61,7 +62,7 @@ def _checar_senha() -> bool:
 
 def _como_lista(valor) -> list:
     if not valor:
-        return []
+        return list()
     return valor if isinstance(valor, list) else [valor]
 
 
@@ -111,7 +112,7 @@ def _contar(itens: list[dict]) -> dict:
 
 
 def _mostrar_compatibilidade(r: dict) -> None:
-    itens = r.get("itens", [])
+    itens = r.get("itens", list())
     if not itens:
         st.warning("A análise não retornou itens. Tente novamente.")
         return
@@ -136,20 +137,33 @@ def _mostrar_compatibilidade(r: dict) -> None:
 
 
 def _mostrar_comparativo(resultados: dict[str, dict]) -> None:
-    linhas = []
+    linhas = list()
     for nome, r in resultados.items():
         if "erro" in r:
-            linhas.append({"Edital": Path(nome).stem, "✅ Atende": "erro", "❌ Não atende": "-",
-                           "⚠️ Confirmar": "-", "➖ Não se aplica": "-"})
+            linhas.append({
+                "Edital": Path(nome).stem,
+                "Atende": "erro",
+                "Não atende": "-",
+                "Confirmar": "-",
+                "Não se aplica": "-",
+            })
             continue
-        c = _contar(r.get("itens", []))
-        linhas.append({"Edital": Path(nome).stem, "✅ Atende": c["atende"],
-                       "❌ Não atende": c["nao_atende"], "⚠️ Confirmar": c["confirmar"],
-                       "➖ Não se aplica": c["nao_se_aplica"]})
+        c = _contar(r.get("itens", list()))
+        linhas.append({
+            "Edital": Path(nome).stem,
+            "Atende": c["atende"],
+            "Não atende": c["nao_atende"],
+            "Confirmar": c["confirmar"],
+            "Não se aplica": c["nao_se_aplica"],
+        })
     st.dataframe(linhas, use_container_width=True, hide_index=True)
 
-    escolhido = st.selectbox("Ver detalhes de:", list(resultados), format_func=lambda n: Path(n).stem,
-                             key="detalhe_comparativo")
+    escolhido = st.selectbox(
+        "Ver detalhes de:",
+        list(resultados),
+        format_func=lambda n: Path(n).stem,
+        key="detalhe_comparativo",
+    )
     r = resultados[escolhido]
     if "erro" in r:
         st.error(f"Falha na análise deste edital: {r['erro']}")
@@ -215,7 +229,7 @@ def main() -> None:
     if not _checar_senha():
         return
 
-    st.title("🎓 BolsaCheck")
+    st.title("BolsaCheck")
     st.caption(
         "Análise de editais de pós-graduação com IA. A ferramenta ajuda a interpretar o edital "
         "e checar requisitos formais; **não estima chances de aprovação ou de bolsa.** "
@@ -245,21 +259,21 @@ def main() -> None:
         if nomes:
             st.selectbox("Edital ativo", nomes, key="edital_ativo", format_func=lambda n: Path(n).stem)
         st.caption(f"{len(nomes)} edital(is) na base")
-        if st.button("🔄 Reindexar pasta editais/"):
+        if st.button("Reindexar pasta editais/"):
             _carregar_editais(forcar=True)
             st.rerun()
         st.divider()
         st.caption(f"Modelo: `{config.LLM_MODEL}`")
 
     if not editais:
-        st.info("👈 Adicione um edital em PDF na barra lateral (ou coloque PDFs na pasta editais/) para começar.")
+        st.info("Adicione um edital em PDF na barra lateral (ou coloque PDFs na pasta editais/) para começar.")
         return
 
     nome_ativo = st.session_state["edital_ativo"]
     colecao = editais[nome_ativo]
 
-    aba_resumo, aba_compat, aba_chat = st.tabs(
-        ["📄 Resumo", "✅ Compatibilidade", "💬 Chat com os editais"]
+    aba_resumo, aba_compat, aba_chat, aba_agente = st.tabs(
+        ["Resumo", "Compatibilidade", "Chat com os editais", "Assistente (Agente)"]
     )
 
     # Resumo
@@ -278,7 +292,7 @@ def main() -> None:
             _mostrar_resumo(resumo)
             try:
                 st.download_button(
-                    "📥 Baixar resumo em PDF",
+                    "Baixar resumo em PDF",
                     data=gerar_pdf_resumo(resumo, nome_ativo, nivel_resumo),
                     file_name=nome_pdf("resumo", nome_ativo, nivel_resumo),
                     mime="application/pdf",
@@ -351,7 +365,7 @@ def main() -> None:
                 nivel_c = st.session_state.get(("compat_nivel", colecao), "Mestrado")
                 try:
                     st.download_button(
-                        "📥 Baixar checklist em PDF",
+                        "Baixar checklist em PDF",
                         data=gerar_pdf_checklist(
                             st.session_state[chave_c], nome_ativo, nivel_c,
                             resumo=st.session_state.get(("resumo", colecao, nivel_c)),
@@ -374,18 +388,18 @@ def main() -> None:
         multi = escopo == "Todos os editais" and len(editais) > 1
 
         historicos = st.session_state.setdefault("historicos", {})
-        historico = historicos.setdefault("__todos__" if multi else colecao, [])
+        historico = historicos.setdefault("__todos__" if multi else colecao, list())
 
         for msg in historico:
             with st.chat_message(msg["role"]):
                 st.markdown(msg["content"])
                 if msg.get("fontes"):
-                    st.caption("Fontes (trechos recuperados): " + " · ".join(msg["fontes"]))
+                    st.caption("Fontes (trechos recuperados): " + " - ".join(msg["fontes"]))
                 if msg.get("trechos"):
                     with st.expander("Ver trechos usados"):
                         for t in msg["trechos"]:
-                            origem = f"{t['edital']} · " if t.get("edital") else ""
-                            st.markdown(f"**{origem}p. {t['pagina']}** · distância {t['distancia']:.3f}")
+                            origem = f"{t['edital']} - " if t.get("edital") else ""
+                            st.markdown(f"**{origem}p. {t['pagina']}** - distância {t['distancia']:.3f}")
                             st.text(t["texto"])
 
         pergunta = st.chat_input("Pergunte algo sobre o(s) edital(is)...")
@@ -407,5 +421,98 @@ def main() -> None:
                         historico.append({"role": "assistant", "content": f"Erro ao responder: {e}"})
             st.rerun()
 
+        # Assistente (Agente)
+    with aba_agente:
+        st.caption(
+            f"Edital ativo: **{Path(nome_ativo).stem}**. "
+            "Consulta regras, verifica elegibilidade, calcula prazos, gera PDFs e envia por e-mail mediante confirmação."
+        )
+
+        hist_agente = st.session_state.setdefault("hist_agente", list())
+
+        for msg in hist_agente:
+            with st.chat_message(msg["role"]):
+                st.markdown(msg["content"])
+                if msg.get("trajetoria"):
+                    with st.expander(f"Ver passos executados ({len(msg['trajetoria'])})"):
+                        for passo in msg["trajetoria"]:
+                            st.markdown(f"**Passo {passo['passo']} - Ferramenta:** `{passo['ferramenta']}`")
+                            st.code(passo["argumentos"], language="json")
+                            st.caption(f"Retorno: {passo['resultado'][:400]}")
+
+        # Botoes de download direto para a pasta Downloads do usuario
+        if hist_agente and config.SAIDAS_DIR.exists():
+            arquivos_saida = sorted(config.SAIDAS_DIR.glob("*.pdf"), key=os.path.getmtime, reverse=True)[:2]
+            if arquivos_saida:
+                st.markdown("**Arquivos disponíveis para baixar:**")
+                cols_dl = st.columns(len(arquivos_saida))
+                for idx, arq in enumerate(arquivos_saida):
+                    cols_dl[idx].download_button(
+                        label=f"Baixar {arq.name}",
+                        data=arq.read_bytes(),
+                        file_name=arq.name,
+                        mime="application/pdf",
+                        key=f"dl_agente_{arq.name}_{idx}",
+                    )
+
+        pendente = st.session_state.get("agente_pendente")
+        if pendente:
+            st.warning(
+                f"Confirmação necessária: o assistente deseja executar **{pendente['nome']}** com os dados abaixo:"
+            )
+            st.code(pendente["argumentos"], language="json")
+            c_ok, c_cancel = st.columns(2)
+            if c_ok.button("Confirmar e executar", type="primary"):
+                with st.spinner("Executando ação..."):
+                    res = executar_agente(hist_agente, colecao, nome_ativo, acao_aprovada=pendente)
+                if res["pendente"]:
+                    st.session_state["agente_pendente"] = res["pendente"]
+                    hist_agente.append({
+                        "role": "assistant",
+                        "content": f"Ação concluída. Aguardando confirmação acima para executar **{res['pendente']['nome']}**.",
+                        "trajetoria": res["trajetoria"],
+                    })
+                else:
+                    st.session_state["agente_pendente"] = None
+                    hist_agente.append({
+                        "role": "assistant",
+                        "content": res["resposta"],
+                        "trajetoria": res["trajetoria"],
+                    })
+                st.rerun()
+            if c_cancel.button("Cancelar"):
+                st.session_state["agente_pendente"] = None
+                hist_agente.append({
+                    "role": "assistant",
+                    "content": "Ação cancelada pelo usuário.",
+                })
+                st.rerun()
+
+        prompt_agente = st.chat_input(
+            "Ex: Sou formado em Computação, veja se atendo, calcule dias até 30/05/2026, gere o PDF e envie para meu@email.com"
+        )
+        if prompt_agente:
+            hist_agente.append({"role": "user", "content": prompt_agente})
+            with st.chat_message("user"):
+                st.markdown(prompt_agente)
+            with st.spinner("Processando solicitação..."):
+                try:
+                    res = executar_agente(hist_agente, colecao, nome_ativo)
+                    if res["pendente"]:
+                        st.session_state["agente_pendente"] = res["pendente"]
+                        hist_agente.append({
+                            "role": "assistant",
+                            "content": f"Aguardando confirmação acima para executar **{res['pendente']['nome']}**.",
+                            "trajetoria": res["trajetoria"],
+                        })
+                    else:
+                        hist_agente.append({
+                            "role": "assistant",
+                            "content": res["resposta"],
+                            "trajetoria": res["trajetoria"],
+                        })
+                except Exception as e:
+                    hist_agente.append({"role": "assistant", "content": f"Erro: {e}"})
+            st.rerun()
 
 main()
