@@ -7,7 +7,7 @@ from datetime import date, datetime
 from email.message import EmailMessage
 from pathlib import Path
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 import config
 from core.rag import buscar
@@ -22,6 +22,8 @@ from services.pdf_saida import (
     nome_pdf,
     salvar_pdf,
 )
+from services.pdf_plano import gerar_pdf_plano
+from services.plano_estudos import gerar_plano, marcos_do_resumo, parse_data, resumo_semanal
 
 
 class BuscaEditalArgs(BaseModel):
@@ -49,7 +51,18 @@ class GerarDocumentosArgs(BaseModel):
     situacao_graduacao: str = Field(default="Concluída", description="Situação da graduação.")
     vinculo_empregaticio: str = Field(default="Sem vínculo", description="Vínculo empregatício.")
     documentos_que_possui: str = Field(default="não informado", description="Documentos que já possui.")
-    plano_estudos_texto: str = Field(default="", description="Texto do cronograma/plano de estudos para incluir em PDF.")
+    plano_estudos_texto: str = Field(default="", description="(Legado) Texto livre de plano de estudos. Prefira informar data_alvo: o sistema calcula o cronograma.")
+    data_alvo: str = Field(default="", description="Data-alvo DD/MM/AAAA (fim da inscrição ou prova). Se informada, o SISTEMA calcula o plano de estudos semanal em PDF; não escreva o cronograma.")
+    horas_por_dia: int = Field(default=2, ge=1, le=12, description="Horas diárias de estudo (1 a 12), usadas no plano de estudos.")
+    topicos_edital: str = Field(default="", description="Assuntos de estudo. Preencha somente com o que aparece no edital ou foi dito pelo usuário; senão deixe vazio.")
+
+    @field_validator("data_alvo")
+    @classmethod
+    def _validar_data_alvo(cls, valor: str) -> str:
+        valor = (valor or "").strip()
+        if valor:
+            parse_data(valor)  # ValueError vira erro de validação do Pydantic
+        return valor
 
 
 class EnviarEmailArgs(BaseModel):
@@ -95,7 +108,7 @@ def tool_calcular_prazo_e_estudos(args: PrazoEstudosArgs) -> str:
 
     horas_totais = dias_restantes * args.horas_por_dia
     semanas = max(1, dias_restantes // 7)
-    return (
+    texto = (
         f"Data de hoje: {hoje:%d/%m/%Y} | Data alvo: {alvo:%d/%m/%Y}.\n"
         f"Faltam exatamente {dias_restantes} dias ({semanas} semanas aproximadas).\n"
         f"Com {args.horas_por_dia}h/dia, você terá {horas_totais} horas líquidas de estudo.\n"
@@ -104,6 +117,13 @@ def tool_calcular_prazo_e_estudos(args: PrazoEstudosArgs) -> str:
         f"- 25% do tempo ({int(horas_totais * 0.25)}h): Elaboração do pré-projeto e organização documental.\n"
         f"- 15% do tempo ({int(horas_totais * 0.15)}h): Revisão final e simulados/entrevista."
     )
+    try:
+        plano = gerar_plano(alvo, args.horas_por_dia)
+        texto += "\n\nCronograma semanal calculado pelo sistema:\n" + resumo_semanal(plano)
+        texto += "\n(Para gerar o PDF do plano, use gerar_documentos_candidato informando data_alvo e horas_por_dia.)"
+    except ValueError:
+        pass
+    return texto
 
 
 def _gerar_pdf_plano_estudos(texto_plano: str, nome_edital: str, nivel: str) -> bytes:
@@ -115,6 +135,13 @@ def _gerar_pdf_plano_estudos(texto_plano: str, nome_edital: str, nivel: str) -> 
 
 def tool_gerar_documentos_candidato(colecao: str, nome_edital: str, args: GerarDocumentosArgs) -> str:
     """AÇÃO COM EFEITO: Grava PDFs na pasta saidas/ (exige confirmação humana)."""
+    alvo = None
+    if args.data_alvo:
+        alvo = parse_data(args.data_alvo)
+        if (alvo - date.today()).days < 1:
+            return (f"Erro: a data-alvo {args.data_alvo} precisa ser futura (hoje é {date.today():%d/%m/%Y}). "
+                    "Nenhum arquivo foi gerado.")
+
     arquivos_gerados = list()
     perfil = {
         "nivel": args.nivel,
@@ -130,7 +157,13 @@ def tool_gerar_documentos_candidato(colecao: str, nome_edital: str, args: GerarD
     caminho_check = salvar_pdf(pdf_check, nome_pdf("checklist_agente", nome_edital, args.nivel))
     arquivos_gerados.append(str(caminho_check.name))
 
-    if args.plano_estudos_texto.strip():
+    if alvo is not None:
+        plano = gerar_plano(alvo, args.horas_por_dia, topicos=args.topicos_edital,
+                            marcos=marcos_do_resumo(resumo))
+        pdf_plano = gerar_pdf_plano(plano, nome_edital, args.nivel)
+        caminho_plano = salvar_pdf(pdf_plano, nome_pdf("plano_estudos", nome_edital, args.nivel))
+        arquivos_gerados.append(str(caminho_plano.name))
+    elif args.plano_estudos_texto.strip():
         pdf_plano = _gerar_pdf_plano_estudos(args.plano_estudos_texto, nome_edital, args.nivel)
         caminho_plano = salvar_pdf(pdf_plano, nome_pdf("plano_estudos", nome_edital, args.nivel))
         arquivos_gerados.append(str(caminho_plano.name))
@@ -206,7 +239,7 @@ FERRAMENTAS_SCHEMA = [
         "type": "function",
         "function": {
             "name": "gerar_documentos_candidato",
-            "description": "AÇÃO COM EFEITO: Gera e salva arquivos PDF (checklist e plano de estudos) na pasta saidas/.",
+            "description": "AÇÃO COM EFEITO: Gera e salva PDFs (checklist e plano de estudos semanal) na pasta saidas/. Para o plano de estudos, informe data_alvo (DD/MM/AAAA) e horas_por_dia: o sistema calcula o cronograma; não escreva o cronograma você mesmo.",
             "parameters": GerarDocumentosArgs.model_json_schema(),
         },
     },
