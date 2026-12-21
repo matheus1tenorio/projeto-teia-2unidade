@@ -7,6 +7,9 @@ Assistente de IA (RAG + agente) que ajuda candidatos a mestrado e doutorado a en
 Projeto da disciplina de TEIA (IFPE – Campus Paulista), professor Rodrigo Cesar Lira.
 Desenvolvedores: Luciano Gomes da Silva e Matheus Tenório de Farias.
 
+Assista a um vídeo demonstrando o projeto pelo link (coloque a qualidade em 1080p para melhor experiência): https://drive.google.com/file/d/1OPcSp_8oSFzSn5405mWHD41dPKjD0jGj/view?usp=sharing
+
+
 ## O que ele faz
 
 **1ª unidade (LLM que responde)**
